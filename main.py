@@ -20,33 +20,49 @@ class InvoiceRequest(BaseModel):
     invoice_text: str
 
 
-def parse_money(value):
-    if not value:
+def parse_money(text):
+
+    if text is None:
         return None
 
-    value = value.replace(",", "")
-    m = re.search(r"(\d+(?:\.\d+)?)", value)
+    nums = re.findall(r"\d[\d,]*(?:\.\d+)?", text)
 
-    if m:
-        return float(m.group(1))
+    if not nums:
+        return None
 
-    return None
+    return float(nums[-1].replace(",", ""))
 
 
 def parse_date(text):
+
     if not text:
         return None
 
     text = text.strip()
 
     try:
+
         # Already ISO
-        if re.match(r"^\d{4}-\d{2}-\d{2}$", text):
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
             return text
+
+        # dd/mm/yyyy or mm/dd/yyyy
+        if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", text):
+
+            d, m, y = map(int, text.split("/"))
+
+            if d > 12:
+                return parse(text, dayfirst=True).date().isoformat()
+
+            elif m > 12:
+                return parse(text, dayfirst=False).date().isoformat()
+
+            else:
+                return parse(text, dayfirst=True).date().isoformat()
 
         return parse(text, dayfirst=True).date().isoformat()
 
-    except Exception:
+    except:
         return None
 
 
@@ -67,144 +83,179 @@ def extract(req: InvoiceRequest):
     tax = None
     currency = None
 
-    # -----------------------------
-    # Invoice Number
-    # -----------------------------
+    # ---------------- Invoice Number ----------------
 
     invoice_patterns = [
-        r"Invoice\s*(?:No|Number|#|ID)?\s*[:\-]?\s*([A-Za-z0-9\-\/]+)",
-        r"Ref(?:erence)?\s*[:\-]?\s*([A-Za-z0-9\-\/]+)",
-        r"Invoice\s*ID\s*[:\-]?\s*([A-Za-z0-9\-\/]+)"
+        r"(?:Invoice|Bill)\s*(?:No|Number|#|ID)?\s*[:\-]?\s*([A-Za-z0-9\-/]+)",
+        r"Invoice\s*No\.\s*([A-Za-z0-9\-/]+)",
+        r"Invoice\s*#\s*([A-Za-z0-9\-/]+)",
+        r"Reference\s*[:\-]?\s*([A-Za-z0-9\-/]+)",
+        r"Ref\s*[:\-]?\s*([A-Za-z0-9\-/]+)",
+        r"Order\s*No\s*[:\-]?\s*([A-Za-z0-9\-/]+)"
     ]
 
-    for p in invoice_patterns:
-        m = re.search(p, txt, re.I)
+    for pattern in invoice_patterns:
+
+        m = re.search(pattern, txt, re.I)
 
         if m:
             invoice_no = m.group(1).strip()
             break
 
-    # -----------------------------
-    # Vendor
-    # -----------------------------
+    # ---------------- Vendor ----------------
 
     vendor_patterns = [
         r"Vendor\s*[:\-]\s*(.+)",
         r"Supplier\s*[:\-]\s*(.+)",
         r"Seller\s*[:\-]\s*(.+)",
+        r"Company\s*[:\-]\s*(.+)",
+        r"Billed\s*By\s*[:\-]\s*(.+)",
         r"From\s*[:\-]\s*(.+)"
     ]
 
-    for p in vendor_patterns:
-        m = re.search(p, txt, re.I)
+    for pattern in vendor_patterns:
+
+        m = re.search(pattern, txt, re.I)
 
         if m:
             vendor = m.group(1).strip()
             break
 
-    # -----------------------------
-    # Date
-    # -----------------------------
+    if vendor is None:
+
+        first = txt.splitlines()[0].strip()
+
+        if len(first) < 60 and "invoice" not in first.lower():
+            vendor = first
+
+    # ---------------- Date ----------------
 
     date_patterns = [
         r"Invoice\s*Date\s*[:\-]\s*(.+)",
         r"Bill\s*Date\s*[:\-]\s*(.+)",
         r"Issue(?:d)?\s*[:\-]\s*(.+)",
-        r"Date\s*[:\-]\s*(.+)",
-        r"Dated\s*[:\-]?\s*(.+)"
+        r"Dated\s*[:\-]?\s*(.+)",
+        r"Date\s*[:\-]\s*(.+)"
     ]
 
-    for p in date_patterns:
-        m = re.search(p, txt, re.I)
+    for pattern in date_patterns:
+
+        m = re.search(pattern, txt, re.I)
 
         if m:
             date = parse_date(m.group(1))
             break
 
-    # -----------------------------
-    # Amount (Subtotal)
-    # -----------------------------
+    # ---------------- Amount ----------------
 
-    # -----------------------------
-# Amount (Subtotal)
-# -----------------------------
+    for line in txt.splitlines():
 
-amount = None
+        if re.search(
+            r"(Subtotal|Sub\s*Total|Net\s*Amount|Taxable\s*Amount|Amount\s*Before\s*Tax)",
+            line,
+            re.I,
+        ):
 
-for line in txt.splitlines():
+            amount = parse_money(line)
 
-    if re.search(
-        r"(Subtotal|Sub\s*Total|Amount\s*Before\s*Tax|Taxable\s*Amount|Net\s*Amount)",
-        line,
+            if amount is not None:
+                break
+        # ---------------- Tax ----------------
+
+    for line in txt.splitlines():
+
+        if re.search(
+            r"\b(GST|IGST|CGST|SGST|VAT|Tax)\b",
+            line,
+            re.I,
+        ):
+
+            numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
+
+            if numbers:
+
+                values = []
+
+                for n in numbers:
+
+                    val = float(n.replace(",", ""))
+
+                    # Ignore tax percentages like 5, 12, 18, 28
+                    if val in (5, 12, 18, 28):
+                        continue
+
+                    values.append(val)
+
+                if values:
+                    tax = values[-1]
+                    break
+
+    # ---------------- Currency ----------------
+
+    m = re.search(
+        r"Currency\s*[:\-]?\s*([A-Z]{3})",
+        txt,
         re.I,
-    ):
-
-        numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
-
-        if numbers:
-
-            amount = float(numbers[-1].replace(",", ""))
-
-            break
-
-    # -----------------------------
-    # Tax
-    # -----------------------------
-
-    # -----------------------------
-# Tax
-# -----------------------------
-
-tax = None
-
-for line in txt.splitlines():
-
-    if re.search(r"\b(GST|IGST|CGST|SGST|VAT|Tax)\b", line, re.I):
-
-        numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
-
-        if numbers:
-
-            # Remove percentages like 18 or 8 if present
-            values = []
-
-            for n in numbers:
-                val = float(n.replace(",", ""))
-                values.append(val)
-
-            # Tax amount is almost always the largest value on the tax line
-            tax = max(values)
-
-            break
-
-    # -----------------------------
-    # Currency
-    # -----------------------------
-
-    m = re.search(r"Currency\s*[:\-]\s*([A-Z]{3})", txt)
+    )
 
     if m:
-        currency = m.group(1)
+
+        currency = m.group(1).upper()
 
     else:
 
-        if "₹" in txt or "Rs." in txt or "Rs " in txt or "INR" in txt:
+        upper = txt.upper()
+
+        if "INR" in upper or "₹" in txt or "RS." in upper or "RS " in upper:
             currency = "INR"
 
-        elif "$" in txt or "USD" in txt:
+        elif "USD" in upper or "$" in txt:
             currency = "USD"
 
-        elif "EUR" in txt or "€" in txt:
+        elif "EUR" in upper or "€" in txt:
             currency = "EUR"
 
-        elif "GBP" in txt or "£" in txt:
+        elif "GBP" in upper or "£" in txt:
             currency = "GBP"
 
-        return {
-            "invoice_no": invoice_no,
-            "date": date,
-            "vendor": vendor,
-            "amount": amount,
-            "tax": tax,
-            "currency": currency,
+        elif "AUD" in upper:
+            currency = "AUD"
+
+        elif "CAD" in upper:
+            currency = "CAD"
+
+    # ---------------- Fallbacks ----------------
+
+    if amount is None:
+
+        for line in txt.splitlines():
+
+            if re.search(r"subtotal|sub total", line, re.I):
+
+                amount = parse_money(line)
+
+                if amount is not None:
+                    break
+
+    if tax is None:
+
+        for line in txt.splitlines():
+
+            if re.search(r"gst|igst|cgst|sgst|vat|tax", line, re.I):
+
+                amount_list = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
+
+                if len(amount_list) >= 2:
+
+                    tax = float(amount_list[-1].replace(",", ""))
+
+                    break
+
+    return {
+        "invoice_no": invoice_no,
+        "date": date,
+        "vendor": vendor,
+        "amount": amount,
+        "tax": tax,
+        "currency": currency,
     }
