@@ -200,11 +200,11 @@ for line in txt.splitlines():
         elif "GBP" in txt or "£" in txt:
             currency = "GBP"
 
-    return {
-        "invoice_no": invoice_no,
-        "date": date,
-        "vendor": vendor,
-        "amount": amount,
-        "tax": tax,
-        "currency": currency,
+        return {
+            "invoice_no": invoice_no,
+            "date": date,
+            "vendor": vendor,
+            "amount": amount,
+            "tax": tax,
+            "currency": currency,
     }
