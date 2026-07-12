@@ -125,37 +125,56 @@ def extract(req: InvoiceRequest):
     # Amount (Subtotal)
     # -----------------------------
 
-    subtotal_patterns = [
-        r"Subtotal\s*[:\-]?\s*(?:Rs\.?|₹|\$|USD|INR)?\s*([\d,]+\.\d+)",
-        r"Sub\s*Total\s*[:\-]?\s*(?:Rs\.?|₹|\$|USD|INR)?\s*([\d,]+\.\d+)",
-        r"Amount\s*Before\s*Tax\s*[:\-]?\s*(?:Rs\.?|₹|\$|USD|INR)?\s*([\d,]+\.\d+)"
-    ]
+    # -----------------------------
+# Amount (Subtotal)
+# -----------------------------
 
-    for p in subtotal_patterns:
-        m = re.search(p, txt, re.I)
+amount = None
 
-        if m:
-            amount = parse_money(m.group(1))
+for line in txt.splitlines():
+
+    if re.search(
+        r"(Subtotal|Sub\s*Total|Amount\s*Before\s*Tax|Taxable\s*Amount|Net\s*Amount)",
+        line,
+        re.I,
+    ):
+
+        numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
+
+        if numbers:
+
+            amount = float(numbers[-1].replace(",", ""))
+
             break
 
     # -----------------------------
     # Tax
     # -----------------------------
 
-    tax_patterns = [
-        r"GST.*?([\d,]+\.\d+)",
-        r"IGST.*?([\d,]+\.\d+)",
-        r"CGST.*?([\d,]+\.\d+)",
-        r"SGST.*?([\d,]+\.\d+)",
-        r"VAT.*?([\d,]+\.\d+)",
-        r"Tax.*?([\d,]+\.\d+)"
-    ]
+    # -----------------------------
+# Tax
+# -----------------------------
 
-    for p in tax_patterns:
-        m = re.search(p, txt, re.I)
+tax = None
 
-        if m:
-            tax = parse_money(m.group(1))
+for line in txt.splitlines():
+
+    if re.search(r"\b(GST|IGST|CGST|SGST|VAT|Tax)\b", line, re.I):
+
+        numbers = re.findall(r"\d[\d,]*(?:\.\d+)?", line)
+
+        if numbers:
+
+            # Remove percentages like 18 or 8 if present
+            values = []
+
+            for n in numbers:
+                val = float(n.replace(",", ""))
+                values.append(val)
+
+            # Tax amount is almost always the largest value on the tax line
+            tax = max(values)
+
             break
 
     # -----------------------------
